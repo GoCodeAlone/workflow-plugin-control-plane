@@ -3,13 +3,18 @@ on:
   workflow_dispatch:
     inputs:
       candidate_ref:
-        description: Branch, tag, or commit SHA to validate
+        description: Exact qualified main commit SHA (40 lowercase hex characters)
         required: true
         type: string
       wfctl_version:
         description: wfctl version used for contract validation
         required: true
         type: string
+      wfctl_sha256:
+        description: Independently reviewed Linux amd64 wfctl release SHA256 (default is for v0.88.4 only)
+        required: true
+        type: string
+        default: e5504d49f3e31af4cc56a5d31cd71f0ff74f68a7033a9ba1b3c0682d2fa6bc97
       candidate_tag:
         description: Candidate semver tag used for snapshot validation
         required: true
@@ -20,20 +25,72 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
+      - name: Require exact main candidate
+        shell: bash
+        env:
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CANDIDATE_REF" =~ ^[0-9a-f]{40}$ ]]
+          test "$CANDIDATE_REF" = "$GITHUB_SHA"
+          [[ "$CANDIDATE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+      - name: Require independent wfctl digest
+        shell: bash
+        env:
+          WFCTL_VERSION: ${{ inputs.wfctl_version }}
+          WFCTL_SHA256: ${{ inputs.wfctl_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$WFCTL_VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ || "$WFCTL_VERSION" == latest || ! "$WFCTL_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Require an explicit wfctl release version and independent lowercase SHA256" >&2
+            exit 1
+          fi
+          default_sha=e5504d49f3e31af4cc56a5d31cd71f0ff74f68a7033a9ba1b3c0682d2fa6bc97
+          if [[ "$WFCTL_VERSION" == v0.88.4 && "$WFCTL_SHA256" != "$default_sha" ]] || [[ "$WFCTL_VERSION" != v0.88.4 && "$WFCTL_SHA256" == "$default_sha" ]]; then
+            echo "::error::The default digest belongs only to wfctl v0.88.4; use the independently reviewed digest for the requested version" >&2
+            exit 1
+          fi
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.candidate_ref }}
+          # Check out the trusted workflow event SHA, not dispatch input.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact candidate checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          observed=$(git rev-parse HEAD) || exit 1
+          test "$observed" = "$GITHUB_SHA"
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: GoCodeAlone/setup-wfctl@4a3e8d3ec34557eabe95a04e964f50e1d9d06ac1 # v1.1.5
+          cache: false
+      - uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
         with:
+          use-cache: 'false'
           version: ${{ inputs.wfctl_version }}
+          install-dir: ${{ runner.temp }}/wfctl-bin
+          expected-sha256: ${{ inputs.wfctl_sha256 }}
+          skip-update: true
       - name: Check proto generation
         run: ./scripts/check-proto.sh
       - name: Check plugin contract
-        run: wfctl plugin validate-contract --require-contract-kind message .
+        env:
+          WFCTL_SHA256: ${{ inputs.wfctl_sha256 }}
+          WFCTL_NO_UPDATE_CHECK: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/wfctl-bin/wfctl"
+          test -f "$bin"
+          test ! -L "$bin"
+          test -x "$bin"
+          printf '%s  %s\n' "$WFCTL_SHA256" "$bin" | sha256sum -c
+          "$bin" plugin validate-contract --require-contract-kind message .
       - name: Build
         run: go build ./...
       - name: Test
@@ -48,3 +105,4 @@ jobs:
           args: release --snapshot --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ inputs.candidate_tag }}
