@@ -40,3 +40,37 @@ jobs:
         run: ./scripts/check-proto.sh
       - name: Validate plugin contract
         run: wfctl plugin validate-contract --require-contract-kind message .
+
+  # Keep the historical contract context unchanged; qualify the latest
+  # independently pinned CLI in a separate ordinary required-review lane.
+  wfctl-validate-contract-latest:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
+        with:
+          version: v0.98.0
+          install-dir: ${{ runner.temp }}/wfctl-bin
+          expected-sha256: b0cd172e5e4d1fbdbd7f246e97d558f40d25f25ea5dbf119ee6806af67d49119
+          use-cache: 'false'
+          skip-update: true
+      - name: Verify proto descriptors
+        run: ./scripts/check-proto.sh
+      - name: Validate plugin contract with Workflow v0.98.0
+        env:
+          WFCTL_NO_UPDATE_CHECK: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/wfctl-bin/wfctl"
+          [[ -f "$bin" && ! -L "$bin" && -x "$bin" ]] || exit 1
+          printf '%s  %s\n' 'b0cd172e5e4d1fbdbd7f246e97d558f40d25f25ea5dbf119ee6806af67d49119' "$bin" | sha256sum --check --strict
+          "$bin" plugin validate-contract --require-contract-kind message .
