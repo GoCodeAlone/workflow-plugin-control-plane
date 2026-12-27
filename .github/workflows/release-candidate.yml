@@ -24,6 +24,8 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
     steps:
       - name: Require exact main candidate
         shell: bash
@@ -53,7 +55,7 @@ jobs:
             echo "::error::The default digest belongs only to wfctl v0.88.4; use the independently reviewed digest for the requested version" >&2
             exit 1
           fi
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           # Check out the trusted workflow event SHA, not dispatch input.
           ref: ${{ github.sha }}
@@ -65,10 +67,12 @@ jobs:
           set -euo pipefail
           observed=$(git rev-parse HEAD) || exit 1
           test "$observed" = "$GITHUB_SHA"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version-file: go.mod
+          go-version: '1.27.5'
           cache: false
+      - name: Verify exact Go toolchain
+        run: test "$(go env GOVERSION)" = go1.27.5
       - uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
         with:
           use-cache: 'false'
@@ -98,10 +102,10 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: GoReleaser snapshot
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
-          version: '~> v2'
+          version: 'v2.20.7'
           args: release --snapshot --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

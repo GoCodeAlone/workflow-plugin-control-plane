@@ -74,3 +74,25 @@ jobs:
           [[ -f "$bin" && ! -L "$bin" && -x "$bin" ]] || exit 1
           printf '%s  %s\n' 'b0cd172e5e4d1fbdbd7f246e97d558f40d25f25ea5dbf119ee6806af67d49119' "$bin" | sha256sum --check --strict
           "$bin" plugin validate-contract --require-contract-kind message .
+
+
+  # Preserve the historical compatibility lanes; qualify the patched release compiler.
+  test-patched:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Verify exact Go toolchain
+        run: test "$(go env GOVERSION)" = go1.27.5
+      - run: go build ./...
+      - run: go test ./... -v -race -count=1
+      - run: go vet ./...
