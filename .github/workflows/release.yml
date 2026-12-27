@@ -8,7 +8,15 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
+      - name: Require stable release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
@@ -18,13 +26,21 @@ jobs:
           cache: false
       - uses: GoCodeAlone/setup-wfctl@2e0915cc52dc050bd004dd2116ee151f5c243de7 # v1.3.0
         with:
-          version: v0.88.4
+          version: v0.98.0
           install-dir: ${{ runner.temp }}/wfctl-bin
-          expected-sha256: e5504d49f3e31af4cc56a5d31cd71f0ff74f68a7033a9ba1b3c0682d2fa6bc97
+          expected-sha256: b0cd172e5e4d1fbdbd7f246e97d558f40d25f25ea5dbf119ee6806af67d49119
           use-cache: 'false'
           skip-update: true
       - name: Validate plugin contract for publish
-        run: wfctl plugin validate-contract --require-contract-kind message --for-publish --tag "${{ github.ref_name }}" .
+        env:
+          WFCTL_NO_UPDATE_CHECK: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/wfctl-bin/wfctl"
+          [[ -f "$bin" && ! -L "$bin" && -x "$bin" ]] || exit 1
+          printf '%s  %s\n' 'b0cd172e5e4d1fbdbd7f246e97d558f40d25f25ea5dbf119ee6806af67d49119' "$bin" | sha256sum --check --strict
+          "$bin" plugin validate-contract --require-contract-kind message --for-publish --tag "$RELEASE_TAG" .
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
@@ -36,4 +52,4 @@ jobs:
         if: ${{ success() }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${{ github.ref_name }}" --draft=false --repo "${{ github.repository }}"
+        run: gh release edit "$RELEASE_TAG" --draft=false --repo "$GITHUB_REPOSITORY"
