@@ -1,0 +1,251 @@
+# Temporary qualification only. Do not merge or release this workflow.
+name: Qualify Control Plane Workflow dependency metadata (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, converted_to_draft]
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    if: >-
+      github.repository == 'GoCodeAlone/workflow-plugin-control-plane' &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'qualification/control-plane-workflow-0980-metadata' &&
+      github.event.pull_request.base.sha == '7e6995930e140a441602f5d2898af5abed27e66c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: 7e6995930e140a441602f5d2898af5abed27e66c
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Resolve and verify exact Workflow target
+        env:
+          BASE: 7e6995930e140a441602f5d2898af5abed27e66c
+          TREE: fc6e98df218c322fd6152eac1414cdf9161b3257
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GOTOOLCHAIN: local
+          GOENV: off
+          GOAUTH: off
+          GOWORK: off
+          GOFLAGS: ''
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOPRIVATE: ''
+          GONOPROXY: none
+          GONOSUMDB: none
+          GOVCS: '*:off'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=preflight
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 8388608
+          mark() { stage="$1"; printf 'QUALIFICATION_STAGE %s\n' "$stage"; }
+          trap 'rc=$?; printf "::error::qualification refused stage=%s rc=%s\n" "$stage" "$rc" >&2; exit "$rc"' ERR
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = GoCodeAlone/workflow-plugin-control-plane
+          test "$GITHUB_EVENT_NAME" = pull_request
+          test "$GITHUB_BASE_REF" = main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_HEAD_REF" = qualification/control-plane-workflow-0980-metadata
+          [[ "$PR_HEAD" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git hash-object go.mod)" = 73c9dda0711e1b64e01a5265f0284c7e7ca5e0bb
+          test "$(git hash-object go.sum)" = 59b3efe1dc13dd1a4feb9f939cf45be99ca8115d
+          test "$(git hash-object plugin.json)" = aa62e19360faf0e6ad25eefc4fb4628288515c29
+          jq -e '.minEngineVersion == "0.80.1"' plugin.json >/dev/null
+          test "$(go version)" = 'go version go1.27.5 linux/amd64'
+          go_bin=$(command -v go)
+          [[ "$go_bin" = /* ]]
+          scratch=$(mktemp -d "$RUNNER_TEMP/control-plane-workflow.XXXXXXXX")
+          out="$RUNNER_TEMP/control-plane-workflow-receipt"
+          test ! -e "$out"
+          mkdir -m 0700 "$out" "$scratch/baseline" "$scratch/candidate" "$scratch/modcache" "$scratch/gocache" "$scratch/gotmp" "$scratch/home" "$scratch/gopath"
+          bounded() {
+            test "$(du -sk "$scratch" | cut -f1)" -le 2097152
+            test "$(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}')" -ge 2097152
+          }
+          # Fixed isolated public proxy/sumdb, no ambient credentials, git
+          # fallback, toolchain download or shared dependency/build cache.
+          go() {
+            env -i PATH="$(dirname "$go_bin"):/usr/bin:/bin" LC_ALL=C LANG=C HOME="$scratch/home" \
+              TMPDIR="$scratch/gotmp" GOTMPDIR="$scratch/gotmp" GOENV=off GOAUTH=off GOWORK=off GOTOOLCHAIN=local \
+              GOTELEMETRY=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOPRIVATE= GONOPROXY=none GONOSUMDB=none \
+              GOVCS='*:off' GOPACKAGESDRIVER=off GOFLAGS= GOMAXPROCS=2 GOPATH="$scratch/gopath" \
+              GOMODCACHE="$scratch/modcache" GOCACHE="$scratch/gocache" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+              timeout --kill-after=5s 180s "$go_bin" "$@"
+          }
+          git archive "$BASE" | tar -x -C "$scratch/baseline"
+          git archive "$BASE" | tar -x -C "$scratch/candidate"
+          cp go.mod "$out/baseline.go.mod"
+          cp go.sum "$out/baseline.go.sum"
+          # Frozen target modules; never run go get -u or evaluate a moving version.
+          cat > "$out/workflow-pins.txt" <<'PINS'
+          github.com/GoCodeAlone/workflow v0.98.0 h1:ZeyTI41OkcVuMohiFBfmqn1NYU8Ni/0cJQ/hjLRlx74= h1:64xyB9FoBZ1BfSE0YPRFsdrp0WImcLBCYyNhGZrAnnY= 406fc415bb24d46aaf89bb19e173dd67c6692ced
+          github.com/GoCodeAlone/modular v1.15.0 h1:WsJ7VztlZfHcNGEEl6tAWIsRIvnQzbG6m3SuQpmXVZo= h1:vGnvpIQpJ010NNjZPH4o5COJVkAViMwkvv6TVD/fPBI= d07febda8480a112317815f923fd4b9a546bd3ef
+          PINS
+          cd "$scratch/baseline"
+          mark baseline-graph
+          go mod edit -json > "$out/baseline.requirements.json"
+          go mod graph > "$out/baseline.graph"
+          go list -mod=readonly -m all > "$out/baseline.list"
+          cmp "$out/baseline.go.mod" go.mod
+          cmp "$out/baseline.go.sum" go.sum
+          grep -Fx 'google.golang.org/grpc v1.83.2' "$out/baseline.list"
+          grep -Fx 'google.golang.org/protobuf v1.36.12' "$out/baseline.list"
+          grep -Fx 'github.com/GoCodeAlone/workflow v0.88.4' "$out/baseline.list"
+          grep -Fx 'github.com/GoCodeAlone/modular v1.13.7' "$out/baseline.list"
+          bounded
+          cd "$scratch/candidate"
+          mark exact-input
+          go mod edit -require=github.com/GoCodeAlone/workflow@v0.98.0
+          cp go.mod "$out/input.go.mod"
+          go mod edit -json > "$out/input.requirements.json"
+          mark tidy-first
+          go mod tidy
+          bounded
+          cp go.mod "$out/candidate.go.mod"
+          cp go.sum "$out/candidate.go.sum"
+          mark tidy-second
+          go mod tidy -diff
+          bounded
+          cmp "$out/candidate.go.mod" go.mod
+          cmp "$out/candidate.go.sum" go.sum
+          mark candidate-graph
+          go mod graph > "$out/candidate.graph"
+          go list -mod=readonly -m all > "$out/candidate.list"
+          go list -mod=readonly -deps ./... > "$out/candidate.packages"
+          test -s "$out/candidate.packages"
+          go mod verify
+          bounded
+          cmp "$out/candidate.go.mod" go.mod
+          cmp "$out/candidate.go.sum" go.sum
+          go mod edit -json > "$out/candidate.requirements.json"
+          mark requirements-contract
+          jq -e --slurpfile base "$out/baseline.requirements.json" '
+            .Module == $base[0].Module and .Go == "1.27.2" and
+            (. | del(.Require)) == ($base[0] | del(.Require)) and
+            ([.Require[] | select(.Indirect != true)] | sort_by(.Path)) ==
+              ([$base[0].Require[] | select(.Indirect != true) | if .Path == "github.com/GoCodeAlone/workflow" then .Version = "v0.98.0" else . end] | sort_by(.Path))
+          ' "$out/candidate.requirements.json" >/dev/null
+          grep -Fx 'github.com/GoCodeAlone/workflow v0.98.0' "$out/candidate.list"
+          grep -Fx 'github.com/GoCodeAlone/modular v1.15.0' "$out/candidate.list"
+          grep -Fx 'google.golang.org/grpc v1.83.2' "$out/candidate.list"
+          grep -Fx 'google.golang.org/protobuf v1.36.12' "$out/candidate.list"
+          mark selected-closure
+          # Explicit version allowlist derived from the reviewed target and
+          # its immediate published manifests. No path-prefix authorization.
+          cat > "$out/allowed-changes.txt" <<'ALLOWED'
+          github.com/GoCodeAlone/workflow v0.98.0
+          github.com/GoCodeAlone/modular v1.15.0
+          github.com/GoCodeAlone/modular/modules/auth v1.21.1
+          github.com/GoCodeAlone/modular/modules/cache v1.20.1
+          github.com/GoCodeAlone/modular/modules/eventbus/v2 v2.13.1
+          github.com/GoCodeAlone/modular/modules/jsonschema v1.20.1
+          github.com/GoCodeAlone/modular/modules/reverseproxy/v2 v2.13.1
+          github.com/mattn/go-isatty v0.0.24
+          github.com/pierrec/lz4/v4 v4.2.0
+          modernc.org/sqlite v1.64.0
+          github.com/dustin/go-humanize v1.1.0
+          github.com/ncruces/go-strftime v1.1.0
+          modernc.org/libc v1.80.1
+          modernc.org/memory v1.12.1
+          github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50
+          modernc.org/fileutil v1.4.0
+          golang.org/x/tools v0.52.0
+          modernc.org/cc/v4 v4.30.6-0.20261101114202-1b9d1a076f6b
+          modernc.org/ccgo/v4 v4.38.1
+          modernc.org/goabi0 v0.2.0
+          golang.org/x/mod v0.42.0
+          golang.org/x/sync v0.25.0
+          modernc.org/gc/v2 v2.6.5
+          modernc.org/gc/v3 v3.2.0
+          modernc.org/opt v0.2.0
+          modernc.org/sortutil v1.2.1
+          modernc.org/strutil v1.2.1
+          modernc.org/token v1.1.0
+          ALLOWED
+          for which in baseline candidate; do
+            awk 'NR == 1 {if (NF != 1 || $1 != "github.com/GoCodeAlone/workflow-plugin-control-plane") exit 1; next} NF != 2 || $2 !~ /^v[0-9]/ || seen[$1]++ {exit 1} {print}' "$out/$which.list" |
+              LC_ALL=C sort > "$scratch/$which.sorted"
+          done
+          LC_ALL=C comm -13 "$scratch/baseline.sorted" "$scratch/candidate.sorted" > "$out/selected-changes.txt"
+          LC_ALL=C sort -u "$out/allowed-changes.txt" > "$scratch/allowed.sorted"
+          LC_ALL=C comm -23 "$out/selected-changes.txt" "$scratch/allowed.sorted" > "$scratch/refused"
+          if test -s "$scratch/refused"; then
+            printf 'Unexpected selected module changes (bounded public paths):\n' >&2
+            head -30 "$scratch/refused" >&2
+            exit 1
+          fi
+          test "$(wc -l < "$out/selected-changes.txt")" -le 28
+          # A formerly selected module disappearing is not silently accepted.
+          cut -d' ' -f1 "$scratch/baseline.sorted" | LC_ALL=C sort -u > "$scratch/baseline.paths"
+          cut -d' ' -f1 "$scratch/candidate.sorted" | LC_ALL=C sort -u > "$scratch/candidate.paths"
+          LC_ALL=C comm -23 "$scratch/baseline.paths" "$scratch/candidate.paths" > "$scratch/removed"
+          test ! -s "$scratch/removed"
+          # Manifest requirement changes must use the very same exact selected closure, not merely an allowed name.
+          jq -er --slurpfile base "$out/baseline.requirements.json" '
+            ($base[0].Require | map({key:.Path,value:.}) | from_entries) as $old |
+            .Require[] | select($old[.Path] != .) | "\(.Path) \(.Version)"
+          ' "$out/candidate.requirements.json" | LC_ALL=C sort -u > "$scratch/require-changes"
+          LC_ALL=C comm -23 "$scratch/require-changes" "$out/selected-changes.txt" > "$scratch/refused-require"
+          test ! -s "$scratch/refused-require"
+          bounded
+          mark workflow-origin
+          : > "$out/workflow-origin.jsonl"
+          while read -r m version sum modsum hash; do
+            grep -Fx "$m $version" "$out/candidate.list"
+            grep -Fx "$m $version $sum" go.sum
+            grep -Fx "$m $version/go.mod $modsum" go.sum
+            go mod download -json "$m@$version" |
+              jq -ce --arg m "$m" --arg version "$version" --arg sum "$sum" --arg modsum "$modsum" --arg hash "$hash" '
+                {Path,Version,Sum,GoModSum,Origin} |
+                select(.Path == $m and .Version == $version and .Sum == $sum and .GoModSum == $modsum and
+                  .Origin.VCS == "git" and .Origin.URL == ("https://github.com/" + ($m | sub("^github.com/";""))) and
+                  .Origin.Hash == $hash and .Origin.Ref == ("refs/tags/" + $version) and (.Origin.Subdir // "") == "")
+              ' >> "$out/workflow-origin.jsonl"
+          done < "$out/workflow-pins.txt"
+          test "$(wc -l < "$out/workflow-origin.jsonl")" -eq 2
+          bounded
+          cmp "$out/candidate.go.mod" go.mod
+          cmp "$out/candidate.go.sum" go.sum
+          # Verify source custody across both copies after restoring exact input module files.
+          cp "$out/baseline.go.mod" go.mod
+          cp "$out/baseline.go.sum" go.sum
+          diff -qr "$scratch/baseline" "$scratch/candidate"
+          mark receipt
+          cd "$out"
+          for f in go.mod go.sum; do
+            rc=0
+            diff -u --label "baseline/$f" --label "candidate/$f" "baseline.$f" "candidate.$f" > "$f.diff" || rc=$?
+            test "$rc" -eq 1
+          done
+          printf 'base=%s\ntree=%s\npr_head=%s\nworkflow_sha=%s\nrun=%s\nattempt=%s\ngo=1.27.5\n' \
+            "$BASE" "$TREE" "$PR_HEAD" "$WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > receipt.txt
+          sha256sum workflow-pins.txt baseline.go.mod baseline.go.sum baseline.requirements.json baseline.graph baseline.list \
+            input.go.mod input.requirements.json candidate.go.mod candidate.go.sum candidate.graph candidate.list \
+            candidate.packages candidate.requirements.json allowed-changes.txt selected-changes.txt workflow-origin.jsonl \
+            go.mod.diff go.sum.diff receipt.txt > checksums.txt
+          test "$(du -sk . | cut -f1)" -le 4096
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 21
+          test -z "$(find . -mindepth 1 ! -type f -print -quit)"
+          sha256sum --check --strict checksums.txt
+          test "$(wc -l < checksums.txt)" -eq 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: control-plane-workflow-metadata-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/control-plane-workflow-receipt/
+          if-no-files-found: error
+          retention-days: 3
