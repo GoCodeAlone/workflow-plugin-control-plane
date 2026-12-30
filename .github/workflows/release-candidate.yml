@@ -101,6 +101,9 @@ jobs:
         run: go test ./... -race -count=1
       - name: Vet
         run: go vet ./...
+      - name: Verify pristine candidate worktree
+        shell: bash
+        run: bash scripts/check-release-worktree.sh before "$GITHUB_SHA"
       - name: GoReleaser snapshot
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
@@ -110,3 +113,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ inputs.candidate_tag }}
+      - name: Verify only canonical snapshot manifest stamp changed
+        shell: bash
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        run: |
+          set -euo pipefail
+          short=$(git show --format=%h HEAD --quiet)
+          bash scripts/check-release-worktree.sh after "$GITHUB_SHA" "${CANDIDATE_TAG#v}-SNAPSHOT-$short"

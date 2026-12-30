@@ -70,10 +70,7 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           signed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA")
           jq -e --arg sha "$GITHUB_SHA" --arg tree "$tree" '.sha == $sha and .tree.sha == $tree and .verification.verified == true' <<< "$signed" >/dev/null
-          tracked=$(git status --porcelain=v1 --untracked-files=all)
-          test -z "$tracked"
-          flags=$(git ls-files -v)
-          while IFS= read -r row; do [[ "$row" != [a-z]* && "$row" != S\ * ]] || exit 1; done <<< "$flags"
+          bash scripts/check-release-worktree.sh before "$GITHUB_SHA"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser
@@ -83,25 +80,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify only canonical manifest stamp changed
         shell: bash
-        run: |
-          set -euo pipefail
-          observed=$(git rev-parse HEAD)
-          test "$observed" = "$GITHUB_SHA"
-          git diff --cached --quiet HEAD --
-          paths=$(git diff --name-only HEAD --)
-          if [[ -n "$paths" && "$paths" != plugin.json ]]; then exit 1; fi
-          [[ -f plugin.json && ! -L plugin.json ]] || exit 1
-          tracked_mode=$(git ls-files --stage -- plugin.json | cut -d ' ' -f 1)
-          test "$tracked_mode" = 100644
-          expected=$(mktemp "${RUNNER_TEMP}/crm-stamp.XXXXXX")
-          trap 'rm -f -- "$expected"' EXIT
-          git show HEAD:plugin.json | sed -e 's/"version": ".*"/"version": "'"${GITHUB_REF_NAME#v}"'"/' > "$expected"
-          cmp -s "$expected" plugin.json
-          git diff --quiet HEAD -- go.mod go.sum
-          flags=$(git ls-files -v)
-          while IFS= read -r row; do [[ "$row" != [a-z]* && "$row" != S\ * ]] || exit 1; done <<< "$flags"
-          untracked=$(git ls-files --others --exclude-standard)
-          test -z "$untracked"
+        run: bash scripts/check-release-worktree.sh after "$GITHUB_SHA" "${GITHUB_REF_NAME#v}"
       - name: Verify all release binary Go toolchains
         id: verify_toolchains
         shell: bash
