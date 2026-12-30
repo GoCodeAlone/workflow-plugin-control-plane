@@ -56,9 +56,23 @@ case "$phase" in
     for file in dist/artifacts.json dist/checksums.txt; do
       [[ -f "$file" && -s "$file" && ! -L "$file" ]] || refuse generated-inventory
     done
-    # All other untracked files, including ignored ones, are refused.
-    untracked=$(git ls-files --others -- . ':(top,exclude,glob)dist/**') || refuse untracked-outside-dist
-    [[ -z "$untracked" ]] || refuse untracked-outside-dist
+    # Classify one exact NUL-delimited census, without pathspec exclusions
+    # or quoting assumptions. The anchored generated root was checked above.
+    census=$(mktemp "$RUNNER_TEMP/crm-untracked.XXXXXX" 2>/dev/null) || refuse untracked-census
+    trap 'rm -f -- "$expected" "$census"' EXIT
+    git ls-files --others -z > "$census" 2>/dev/null || refuse untracked-census
+    outside=0
+    while IFS= read -r -d '' path; do
+      case "$path" in
+        dist/*) ;;
+        *) outside=$((outside + 1)) ;;
+      esac
+    done < "$census"
+    if (( outside != 0 )); then
+      digest=$(sha256sum < "$census" 2>/dev/null) || refuse untracked-census
+      printf 'release worktree census: outside=%d sha256=%s\n' "$outside" "${digest%% *}" >&2
+      refuse untracked-outside-dist
+    fi
     ;;
   *) refuse arguments ;;
 esac

@@ -3,6 +3,8 @@
 package internal
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +36,12 @@ func TestReleaseWorktreeGuard(t *testing.T) {
 			git("update-index", "--assume-unchanged", "plugin.json")
 		}},
 		{name: "after-generated-dist", phase: "after"},
+		{name: "after-generated-dist-quoted-name", phase: "after", edit: func(t *testing.T, dir string, _ func(...string)) {
+			worktreeWrite(t, filepath.Join(dir, "dist", "line\nbreak"), "fixture")
+		}},
+		{name: "after-untracked-line-break", phase: "after", want: "untracked-outside-dist", edit: func(t *testing.T, dir string, _ func(...string)) {
+			worktreeWrite(t, filepath.Join(dir, "outside\nname"), "fixture")
+		}},
 		{name: "after-snapshot-stamp", phase: "after"},
 		{name: "after-untracked-sibling", phase: "after", want: "untracked-outside-dist", edit: func(t *testing.T, dir string, _ func(...string)) {
 			worktreeWrite(t, filepath.Join(dir, "dist-other"), "fixture")
@@ -139,6 +147,11 @@ func TestReleaseWorktreeGuard(t *testing.T) {
 				return
 			}
 			want := "release worktree refused: " + tc.want + "\n"
+			if tc.want == "untracked-outside-dist" {
+				census, censusErr := run("git", "ls-files", "--others", "-z")
+				worktreeMust(t, censusErr)
+				want = fmt.Sprintf("release worktree census: outside=1 sha256=%x\n", sha256.Sum256(census)) + want
+			}
 			if err == nil || string(body) != want {
 				t.Fatalf("guard refusal mismatch: err=%v output=%q want=%q", err, body, want)
 			}
