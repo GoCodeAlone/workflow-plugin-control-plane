@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -193,5 +194,73 @@ func TestReleaseWorktreeWorkflowWiring(t *testing.T) {
 				t.Fatal("both real workflow lanes must use the shared guard around the pinned build")
 			}
 		})
+	}
+}
+
+func TestReleaseManifestStampHooks(t *testing.T) {
+	raw, err := os.ReadFile("../.goreleaser.yaml")
+	worktreeMust(t, err)
+	const stampLine = `    - "sed -i.bak 's/\"version\": \".*\"/\"version\": \"{{ .Version }}\"/' plugin.json"`
+	const cleanupLine = `    - "rm -f -- plugin.json.bak"`
+	source := string(raw)
+	if strings.Count(source, stampLine) != 1 || strings.Count(source, cleanupLine) != 1 ||
+		!strings.Contains(source, stampLine+"\n"+cleanupLine+"\n") {
+		t.Fatal("release manifest stamp and cleanup must be distinct consecutive hooks")
+	}
+	// The pinned GoReleaser hook runner dispatches one parsed argv, not a
+	// shell command chain. Exercise both exact configured command shapes.
+	stamp, err := strconv.Unquote(strings.TrimPrefix(stampLine, "    - "))
+	worktreeMust(t, err)
+	const prefix, suffix = "sed -i.bak '", "' plugin.json"
+	if !strings.HasPrefix(stamp, prefix) || !strings.HasSuffix(stamp, suffix) {
+		t.Fatal("unexpected stamp command")
+	}
+	expr := strings.TrimSuffix(strings.TrimPrefix(stamp, prefix), suffix)
+	const version = "0.4.3-SNAPSHOT-abc1234"
+	if strings.Count(expr, "{{ .Version }}") != 1 {
+		t.Fatal("unexpected stamp template")
+	}
+	expr = strings.Replace(expr, "{{ .Version }}", version, 1)
+	cleanup, err := strconv.Unquote(strings.TrimPrefix(cleanupLine, "    - "))
+	worktreeMust(t, err)
+	dir := t.TempDir()
+	const original = "{\n  \"version\": \"0.0.0\",\n  \"name\": \"fixture\"\n}\n"
+	const expected = "{\n  \"version\": \"" + version + "\",\n  \"name\": \"fixture\"\n}\n"
+	manifest := filepath.Join(dir, "plugin.json")
+	backup := filepath.Join(dir, "plugin.json.bak")
+	worktreeWrite(t, manifest, original)
+	worktreeWrite(t, filepath.Join(dir, "unrelated"), "keep")
+	run := func(argv ...string) {
+		t.Helper()
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = dir
+		if body, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("configured hook failed: %v: %s", err, body)
+		}
+	}
+	run("sed", "-i.bak", expr, "plugin.json")
+	body, err := os.ReadFile(backup)
+	worktreeMust(t, err)
+	if string(body) != original {
+		t.Fatal("stamp did not leave the expected original backup")
+	}
+	body, err = os.ReadFile(manifest)
+	worktreeMust(t, err)
+	if string(body) != expected {
+		t.Fatal("stamp did not produce the exact manifest")
+	}
+	run(strings.Fields(cleanup)...)
+	if _, err := os.Lstat(backup); !os.IsNotExist(err) {
+		t.Fatalf("cleanup did not remove the exact backup: %v", err)
+	}
+	body, err = os.ReadFile(manifest)
+	worktreeMust(t, err)
+	if string(body) != expected {
+		t.Fatal("cleanup changed the stamped manifest")
+	}
+	body, err = os.ReadFile(filepath.Join(dir, "unrelated"))
+	worktreeMust(t, err)
+	if string(body) != "keep" {
+		t.Fatal("cleanup changed an unrelated file")
 	}
 }
